@@ -85,6 +85,7 @@ function M.defaults()
         stop_generating = "<C-c>",
         yank_code = "y",
         toggle_fold = "za",
+        refresh = "gR",
       },
     },
     popup_layout = {

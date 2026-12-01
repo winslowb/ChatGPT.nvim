@@ -27,10 +27,38 @@ function Api.chat_completions(custom_params, cb, should_stop)
     cb = vim.schedule_wrap(cb)
 
     local extra_curl_params = Config.options.extra_curl_params
+    -- Capture the response headers so the Hermes session id can be surfaced:
+    -- X-Hermes-Session-Id arrives with the stream, so the id is known before the
+    -- answer finishes (and before the window might be closed).
+    local header_file = vim.fn.tempname()
+    local header_read = false
+    local function capture_session_id()
+      if header_read then
+        return
+      end
+      header_read = true
+      local fd = io.open(header_file, "r")
+      if not fd then
+        return
+      end
+      local text = fd:read("*a") or ""
+      fd:close()
+      os.remove(header_file)
+      local id = text:match("[Xx]%-Hermes%-Session%-Id:%s*([%w%-_%.]+)")
+      if id then
+        Api.last_session_id = id
+        if Api.on_session_id then
+          Api.on_session_id(id)
+        end
+      end
+    end
+
     local args = {
       "--silent",
       "--show-error",
       "--no-buffer",
+      "-D",
+      header_file,
       Api.CHAT_COMPLETIONS_URL,
       "-H",
       "Content-Type: application/json",
@@ -50,6 +78,7 @@ function Api.chat_completions(custom_params, cb, should_stop)
       "curl",
       args,
       function(chunk)
+        capture_session_id()
         local ok, json = pcall(vim.json.decode, chunk)
         if ok and json ~= nil then
           if json.error ~= nil then

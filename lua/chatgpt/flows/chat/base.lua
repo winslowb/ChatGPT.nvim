@@ -173,6 +173,65 @@ function Chat:new_session()
   self:welcome()
 end
 
+-- Attach this chat to a Hermes session id (from the X-Hermes-Session-Id
+-- response header) so the transcript can be pulled back in later.
+function Chat:attach_hermes(id)
+  if not id or id == "" then
+    return
+  end
+  if self.session.hermes_session_id ~= id then
+    self.session.hermes_session_id = id
+    self.session:save()
+  end
+  vim.notify(
+    "Hermes session " .. id .. "  (gR refresh, or hermes --resume " .. id .. ")",
+    vim.log.levels.INFO
+  )
+end
+
+-- Pull anything Hermes produced that this window has not shown yet. Idempotent:
+-- messages whose text is already in this session are skipped, so refreshing
+-- after a normal completed turn adds nothing and refreshing after a turn whose
+-- window was closed adds the missing answer.
+function Chat:refresh_from_hermes(opts)
+  opts = opts or {}
+  local id = self.session.hermes_session_id
+  if not id or id == "" then
+    if not opts.silent then
+      vim.notify("No Hermes session attached to this chat yet", vim.log.levels.WARN)
+    end
+    return
+  end
+  local HermesSession = require("chatgpt.hermes_session")
+  HermesSession.fetch(id, function(messages, err)
+    if err then
+      vim.notify("Hermes refresh failed: " .. tostring(err), vim.log.levels.ERROR)
+      return
+    end
+    local seen = {}
+    for _, item in ipairs(self.session.conversation or {}) do
+      if type(item.text) == "string" and item.text ~= "" then
+        seen[item.text] = true
+      end
+    end
+    local added = 0
+    for _, m in ipairs(messages or {}) do
+      local text = type(m.content) == "string" and m.content or ""
+      if text ~= "" and not seen[text] and (m.role == ROLE_USER or m.role == ROLE_ASSISTANT) then
+        self:add(m.role == ROLE_USER and QUESTION or ANSWER, text)
+        seen[text] = true
+        added = added + 1
+      end
+    end
+    if added > 0 then
+      vim.notify(("Hermes session refreshed (+%d message%s)"):format(added, added == 1 and "" or "s"),
+        vim.log.levels.INFO)
+    elseif not opts.silent then
+      vim.notify("Hermes session is already up to date", vim.log.levels.INFO)
+    end
+  end)
+end
+
 function Chat:set_session(session)
   vim.api.nvim_buf_clear_namespace(self.chat_window.bufnr, Config.namespace_id, 0, -1)
 
@@ -1331,6 +1390,23 @@ function Chat:open()
   })
 
   self.layout = Layout(self:get_layout_params())
+
+  -- Hermes session plumbing: remember the id from the response header, allow a
+  -- manual refresh, and pull in anything that finished while this window was
+  -- closed.
+  Api.on_session_id = function(id)
+    self:attach_hermes(id)
+  end
+  if Config.options.chat.keymaps.refresh then
+    self:map(Config.options.chat.keymaps.refresh, function()
+      self:refresh_from_hermes()
+    end, { self.chat_window, self.chat_input }, { "n" })
+  end
+  if self.session.hermes_session_id and self.session.hermes_session_id ~= "" then
+    vim.schedule(function()
+      pcall(self.refresh_from_hermes, self, { silent = true })
+    end)
+  end
 
   -- yank last answer
   self:map(Config.options.chat.keymaps.yank_last, function()
