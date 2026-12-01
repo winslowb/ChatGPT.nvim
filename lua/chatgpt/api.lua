@@ -276,25 +276,42 @@ local function loadConfigFromEnv(envName, configName, callback)
 end
 
 local function loadOptionalConfig(envName, configName, optionName, callback, defaultValue)
+  -- An explicitly configured command wins over an ambient environment variable.
+  -- Otherwise a stray OPENAI_API_KEY inherited from a shell silently overrides
+  -- api_key_cmd/api_host_cmd and the request goes out authenticated with the
+  -- wrong credential.
+  if Config.options[optionName] ~= nil and Config.options[optionName] ~= "" then
+    local from_command = false
+    loadConfigFromCommand(Config.options[optionName], optionName, function(value)
+      from_command = true
+      callback(value)
+    end, defaultValue)
+    if from_command then
+      return
+    end
+  end
   loadConfigFromEnv(envName, configName)
   if Api[configName] then
     callback(Api[configName])
-  elseif Config.options[optionName] ~= nil and Config.options[optionName] ~= "" then
-    loadConfigFromCommand(Config.options[optionName], optionName, callback, defaultValue)
   else
     callback(defaultValue)
   end
 end
 
 local function loadRequiredConfig(envName, configName, optionName, callback, defaultValue)
-  loadConfigFromEnv(envName, configName, callback)
-  if not Api[configName] then
-    if Config.options[optionName] ~= nil and Config.options[optionName] ~= "" then
-      loadConfigFromCommand(Config.options[optionName], optionName, callback, defaultValue)
-    else
-      logger.warn(configName .. " variable not set")
+  if Config.options[optionName] ~= nil and Config.options[optionName] ~= "" then
+    local from_command = false
+    loadConfigFromCommand(Config.options[optionName], optionName, function(value)
+      from_command = true
+      callback(value)
+    end, defaultValue)
+    if from_command then
       return
     end
+  end
+  loadConfigFromEnv(envName, configName, callback)
+  if not Api[configName] then
+    logger.warn(configName .. " variable not set")
   end
 end
 
