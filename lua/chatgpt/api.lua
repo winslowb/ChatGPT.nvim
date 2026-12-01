@@ -431,8 +431,25 @@ function Api.exec(cmd, args, on_stdout_chunk, on_complete, should_stop, on_stop)
   if not handle then
     on_complete(cmd .. " could not be started: " .. err)
   else
+    -- Let callers abort the in-flight request (closing the window does not mean
+    -- the turn should keep streaming into unmounted windows).
+    Api._cancel = function()
+      pcall(function()
+        handle:kill(2)
+      end)
+    end
     stdout:read_start(on_stdout_read)
     stderr:read_start(on_stderr_read)
+  end
+end
+
+--- Abort whatever request is currently streaming, if any. The server keeps
+--- working on the turn; only this client stops listening.
+function Api.cancel_current()
+  local cancel = Api._cancel
+  Api._cancel = nil
+  if cancel then
+    cancel()
   end
 end
 

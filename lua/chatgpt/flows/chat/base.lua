@@ -1847,6 +1847,17 @@ function Chat:hide()
   if self.resize_group then
     vim.api.nvim_create_augroup("ChatGPTResize", { clear = true })
   end
+  -- Closing the window must not leave a request streaming into windows that are
+  -- about to be unmounted (that is what left the chat stuck "loading" and then
+  -- blank). Stop listening; Hermes finishes the turn and gR pulls it back in.
+  pcall(Api.cancel_current)
+  if self.spinner and self.spinner:is_running() then
+    pcall(function()
+      self.spinner:stop()
+    end)
+  end
+  self.is_streaming_response = false
+  self.is_streaming_response_lock = false
   self.layout:hide()
 end
 
@@ -1866,6 +1877,28 @@ function Chat:show()
 
   self:redraw(true)
   self.layout:show()
+
+  -- A window that was unmounted while a turn was streaming can come back empty.
+  -- Re-render from the session rather than showing a blank box, and pick up
+  -- anything Hermes finished while we were not listening.
+  local bufnr = self.chat_window and self.chat_window.bufnr
+  if bufnr and vim.api.nvim_buf_is_valid(bufnr) then
+    local blank = true
+    for _, line in ipairs(vim.api.nvim_buf_get_lines(bufnr, 0, -1, false)) do
+      if line:match("%S") then
+        blank = false
+        break
+      end
+    end
+    if blank then
+      pcall(self.set_session, self, self.session)
+    end
+  end
+  if self.session and self.session.hermes_session_id and self.session.hermes_session_id ~= "" then
+    vim.schedule(function()
+      pcall(self.refresh_from_hermes, self, { silent = true })
+    end)
+  end
 end
 
 function Chat:toggle()
