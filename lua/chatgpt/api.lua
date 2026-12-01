@@ -215,25 +215,23 @@ local splitCommandIntoTable = function(command)
 end
 
 local function loadConfigFromCommand(command, optionName, callback, defaultValue)
+  -- Resolve synchronously. These commands are tiny (an `echo`, or a script that
+  -- reads one value), and the old async job left Api.<OPTION> nil for a moment
+  -- after setup(), so any request issued right after startup went out with no
+  -- host or no bearer token and was rejected by the server. Startup cost of a
+  -- synchronous call here is negligible; a 401 at the first keypress is not.
   local cmd = splitCommandIntoTable(command)
-  job
-    :new({
-      command = cmd[1],
-      args = vim.list_slice(cmd, 2, #cmd),
-      on_exit = function(j, exit_code)
-        if exit_code ~= 0 then
-          logger.warn("Config '" .. optionName .. "' did not return a value when executed")
-          return
-        end
-        local value = j:result()[1]:gsub("%s+$", "")
-        if value ~= nil and value ~= "" then
-          callback(value)
-        elseif defaultValue ~= nil and defaultValue ~= "" then
-          callback(defaultValue)
-        end
-      end,
-    })
-    :start()
+  local ok, result = pcall(vim.fn.systemlist, cmd)
+  local value = (ok and result and result[1]) and result[1]:gsub("%s+$", "") or nil
+  if not ok or vim.v.shell_error ~= 0 then
+    logger.warn("Config '" .. optionName .. "' did not return a value when executed")
+    return
+  end
+  if value ~= nil and value ~= "" then
+    callback(value)
+  elseif defaultValue ~= nil and defaultValue ~= "" then
+    callback(defaultValue)
+  end
 end
 
 local function loadConfigFromEnv(envName, configName, callback)
