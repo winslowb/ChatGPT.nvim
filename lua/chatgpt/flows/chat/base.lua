@@ -1836,7 +1836,12 @@ end
 
 function Chat:redraw(noinit)
   noinit = noinit or false
-  self.layout:update(self:get_layout_params())
+  -- Updating an unmounted layout makes nui wire its autocmds with nil buffers,
+  -- which installs global BufWinEnter handlers that throw E5300 on every buffer
+  -- enter (breaking noice and the file buffer). Only update a mounted layout.
+  if self.layout._.mounted then
+    self.layout:update(self:get_layout_params())
+  end
   if not noinit then
     self:welcome()
   end
@@ -1875,8 +1880,8 @@ function Chat:show()
   end
   self.resize_group = resize_group
 
-  self:redraw(true)
   self.layout:show()
+  self:redraw(true)
 
   -- A window that was unmounted while a turn was streaming can come back empty.
   -- Re-render from the session rather than showing a blank box, and pick up

@@ -143,10 +143,12 @@ function Input:mount()
 
   Input.super.mount(self)
 
-  vim.api.nvim_buf_set_option(0, "ft", "chatgpt-input")
+  vim.api.nvim_buf_set_option(self.bufnr, "ft", "chatgpt-input")
 
   -- Highlight @references
-  vim.cmd([[syntax match ChatGPTContextRef /@[^ \t]\+/]])
+  vim.api.nvim_buf_call(self.bufnr, function()
+    vim.cmd([[syntax match ChatGPTContextRef /@[^ \t]\+/]])
+  end)
 
   if props.on_change then
     vim.api.nvim_buf_attach(self.bufnr, false, {
