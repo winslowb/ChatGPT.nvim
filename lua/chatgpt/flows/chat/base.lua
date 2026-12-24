@@ -327,6 +327,8 @@ function Chat:addAnswerPartial(text, state)
   if state == "ERROR" then
     -- unlock first and then wirte answer
     self.is_streaming_response_lock = false
+    self.is_streaming_response = false
+    self:stopSpinner()
     return self:addAnswer(text, {})
   end
 
@@ -1852,17 +1854,11 @@ function Chat:hide()
   if self.resize_group then
     vim.api.nvim_create_augroup("ChatGPTResize", { clear = true })
   end
-  -- Closing the window must not leave a request streaming into windows that are
-  -- about to be unmounted (that is what left the chat stuck "loading" and then
-  -- blank). Stop listening; Hermes finishes the turn and gR pulls it back in.
-  pcall(Api.cancel_current)
-  if self.spinner and self.spinner:is_running() then
-    pcall(function()
-      self.spinner:stop()
-    end)
-  end
-  self.is_streaming_response = false
-  self.is_streaming_response_lock = false
+  -- Closing the pane only hides it: a turn in flight keeps running. The popup
+  -- keeps its buffer when hidden, the stream callbacks write straight into it
+  -- (every window-touching step is guarded by is_buf_visiable), and on END the
+  -- answer is saved to the session and rendered — so reopening shows it, and
+  -- the spinner stops itself on START/END.
   self.layout:hide()
 end
 
@@ -1899,7 +1895,13 @@ function Chat:show()
       pcall(self.set_session, self, self.session)
     end
   end
-  if self.session and self.session.hermes_session_id and self.session.hermes_session_id ~= "" then
+  -- While a turn is still streaming, the live callbacks will deliver it; don't
+  -- fetch the transcript on top of it.
+  if not self:isBusy()
+    and self.session
+    and self.session.hermes_session_id
+    and self.session.hermes_session_id ~= ""
+  then
     vim.schedule(function()
       pcall(self.refresh_from_hermes, self, { silent = true })
     end)
