@@ -59,7 +59,10 @@ M.panel = nil
 M.current_context = "default"
 
 function M.get_panel()
-  if M.panel then
+  -- Reuse only a live panel: nui unmounts the chat layout (and nils every
+  -- component bufnr) when a child window is quit, and the next chat's layout
+  -- would wire a global BufWinEnter autocmd with a nil buffer -> E5300 storm.
+  if M.panel and M.panel.bufnr then
     return M.panel
   end
 
